@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Image Wheel 3D — EcoGlass Garden Collections</title>
+  <!--
+    HorizonX license notice:
+    Source: HorizonX (https://horizonx.so), copied by a HorizonX member.
+    Commercial license for personal, client and commercial projects;
+    do not resell or redistribute standalone source as templates/UI kits.
+    Full terms: https://horizonx.so/terms
+  -->
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #ececec;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #16181a;
+      overflow: hidden;
+    }
+
+    .wheel-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 480px;
+      background: #ececec;
+      overflow: hidden;
+      user-select: none;
+      touch-action: pan-y;
+      cursor: grab;
+    }
+
+    .wheel-stage.dragging {
+      cursor: grabbing;
+    }
+
+    .wheel-rig {
+      position: absolute;
+      left: 50%;
+      top: 42%;
+      width: 0;
+      height: 0;
+      transform-style: preserve-3d;
+    }
+
+    .wheel-card {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 180px;
+      height: 180px;
+      margin-left: -90px;
+      margin-top: -90px;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #d8d8d8;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+      will-change: transform;
+      backface-visibility: visible;
+      cursor: pointer;
+      border: 0;
+      padding: 0;
+      appearance: none;
+    }
+
+    .wheel-card img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+
+    .wheel-card .shade {
+      position: absolute;
+      inset: 0;
+      background: #000000;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .wheel-hud {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #202428;
+      z-index: 950;
+    }
+
+    .wheel-hud button {
+      border: 0;
+      background: rgba(0, 0, 0, 0.06);
+      color: #16181a;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      transition: background 150ms ease;
+    }
+
+    .wheel-hud button:hover {
+      background: rgba(0, 0, 0, 0.14);
+    }
+  </style>
+</head>
+<body>
+  <div class="wheel-stage" id="wheelStage" role="region" aria-roledescription="carousel" aria-label="Image Wheel 3D" tabindex="0">
+    <div class="wheel-rig" id="wheelRig"></div>
+    <div class="wheel-hud">
+      <button type="button" id="prevBtn" aria-label="Previous image">&#8249;</button>
+      <span id="activeLabel">01 / 09 &middot; Ornamental Fish</span>
+      <button type="button" id="nextBtn" aria-label="Next image">&#8250;</button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const CONFIG = {
+        background: "#ececec",
+        cardSize: 180,
+        cornerRadius: 10,
+        ringRadius: 390,
+        elevationTiltDeg: 20,
+        centerOpening: 0.44,
+        centerWidth: 1.5,
+        centerScale: 1.25,
+        depthShade: 0.16,
+        autoRotate: 10,
+        ringCycles: 3,
+        images: [
+          { title: "Ornamental Fish", src: "/images/collections/ornamental-fish.jpg" },
+          { title: "Custom Aquariums", src: "/images/collections/custom-aquariums.jpg" },
+          { title: "Planted Aquariums", src: "/images/collections/planted-aquariums.jpg" },
+          { title: "Driftwood", src: "/images/collections/driftwood.jpg" },
+          { title: "Hardscape", src: "/images/collections/hardscape.jpg" },
+          { title: "Aquatic Plants", src: "/images/collections/aquatic-plants.jpg" },
+          { title: "Accessories", src: "/images/collections/accessories.jpg" },
+          { title: "Equipment", src: "/images/collections/equipment.jpg" },
+          { title: "Aquascaping", src: "/images/collections/aquascaping.jpg" }
+        ]
+      };
+
+      const stage = document.getElementById("wheelStage");
+      const rig = document.getElementById("wheelRig");
+      const activeLabel = document.getElementById("activeLabel");
+      const prevBtn = document.getElementById("prevBtn");
+      const nextBtn = document.getElementById("nextBtn");
+
+      stage.style.background = CONFIG.background;
+
+      const uniqueCount = CONFIG.images.length;
+      const slots = [];
+      for (let c = 0; c < CONFIG.ringCycles; c++) {
+        for (let b = 0; b < uniqueCount; b++) {
+          slots.push({ baseIdx: b, item: CONFIG.images[b] });
+        }
+      }
+
+      const count = slots.length;
+      const slotAngle = (Math.PI * 2) / count;
+      const openingGapRad = CONFIG.centerOpening * 1.82;
+      const partSharpness = slotAngle * 0.90;
+      const autoRadPerSec = CONFIG.autoRotate * 0.0052;
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function wrapPi(rad) {
+        let a = (rad + Math.PI) % (Math.PI * 2);
+        if (a < 0) a += Math.PI * 2;
+        return a - Math.PI;
+      }
+
+      const cards = slots.map((entry, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "wheel-card";
+        btn.style.borderRadius = CONFIG.cornerRadius + "px";
+        btn.setAttribute("aria-label", entry.item.title);
+
+        const img = document.createElement("img");
+        img.src = entry.item.src;
+        img.alt = entry.item.title;
+        img.decoding = "async";
+
+        const shade = document.createElement("div");
+        shade.className = "shade";
+
+        btn.appendChild(img);
+        btn.appendChild(shade);
+
+        btn.addEventListener("click", () => {
+          if (dragMoved) return;
+          focusSlot(idx);
+        });
+
+        rig.appendChild(btn);
+        return { btn, shade, entry };
+      });
+
+      let angle = 0;
+      let targetAngle = null;
+      let velocity = 0;
+      let activeSlot = 0;
+      let fitScale = 1;
+      let hovered = false;
+      let dragging = false;
+      let dragMoved = false;
+      let dragStartX = 0;
+      let dragStartAngle = 0;
+
+      function focusSlot(idx) {
+        const desired = -idx * slotAngle;
+        const delta = wrapPi(desired - angle);
+        targetAngle = angle + delta;
+        velocity = 0;
+        if (reducedMotion) {
+          angle = targetAngle;
+          targetAngle = null;
+          render(angle);
+        }
+      }
+
+      function updateScale() {
+        const rect = stage.getBoundingClientRect();
+        const tiltSin = Math.sin((CONFIG.elevationTiltDeg * Math.PI) / 180);
+        const neededW = CONFIG.ringRadius * 2 + CONFIG.cardSize * 1.45;
+        const neededH = CONFIG.ringRadius * 2 * tiltSin + CONFIG.cardSize * CONFIG.centerScale + 96;
+        fitScale = Math.max(0.36, Math.min(1, rect.width / neededW, rect.height / neededH));
+        render(angle);
+      }
+
+      function render(wheelAngle) {
+        const R = CONFIG.ringRadius * fitScale;
+        rig.style.transform = "perspective(1250px) rotateX(" + (-CONFIG.elevationTiltDeg) + "deg)";
+
+        let closest = 0;
+        let closestDist = Infinity;
+
+        for (let i = 0; i < count; i++) {
+          const baseTheta = wrapPi(i * slotAngle + wheelAngle);
+          const absBase = Math.abs(baseTheta);
+          if (absBase < closestDist) {
+            closestDist = absBase;
+            closest = i;
+          }
+
+          const frontBell = Math.exp(-(baseTheta * baseTheta) / (2 * Math.pow(slotAngle * 0.50, 2)));
+          const partedTheta =
+            baseTheta * (1 - openingGapRad / Math.PI) +
+            openingGapRad * Math.tanh(baseTheta / Math.max(0.06, partSharpness));
+
+          const x = R * Math.sin(partedTheta);
+          const z = R * Math.cos(partedTheta) + frontBell * 48 * fitScale;
+          const y = frontBell * 4 * fitScale;
+
+          const yawDeg = ((partedTheta * 0.5) * (1 - frontBell * 0.92) * 180) / Math.PI;
+          const counterTiltX = CONFIG.elevationTiltDeg * frontBell;
+          const cardW = CONFIG.cardSize * (1 + (CONFIG.centerWidth - 1) * frontBell);
+          const cardH = CONFIG.cardSize;
+          const scale = fitScale * (1 + (CONFIG.centerScale - 1) * frontBell);
+          const depthNorm = (1 - Math.cos(partedTheta)) * 0.5;
+          const zIndex = Math.round(500 + z * 0.9 + frontBell * 160);
+
+          const c = cards[i];
+          c.btn.style.width = cardW.toFixed(1) + "px";
+          c.btn.style.height = cardH + "px";
+          c.btn.style.marginLeft = (-cardW * 0.5).toFixed(1) + "px";
+          c.btn.style.marginTop = (-cardH * 0.5).toFixed(1) + "px";
+          c.btn.style.transform =
+            "translate3d(" + x.toFixed(2) + "px, " + y.toFixed(2) + "px, " + z.toFixed(2) + "px) " +
+            "rotateY(" + yawDeg.toFixed(2) + "deg) rotateX(" + counterTiltX.toFixed(2) + "deg) " +
+            "scale(" + scale.toFixed(4) + ")";
+          c.btn.style.zIndex = String(zIndex);
+          c.shade.style.opacity = Math.max(0, Math.min(0.75, depthNorm * CONFIG.depthShade)).toFixed(3);
+        }
+
+        activeSlot = closest;
+        const entry = slots[activeSlot];
+        activeLabel.textContent =
+          String(entry.baseIdx + 1).padStart(2, "0") + " / " + String(uniqueCount).padStart(2, "0") +
+          " \u00b7 " + entry.item.title;
+      }
+
+      prevBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        focusSlot((activeSlot - 1 + count) % count);
+      });
+
+      nextBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        focusSlot((activeSlot + 1) % count);
+      });
+
+      stage.addEventListener("mouseenter", () => { hovered = true; });
+      stage.addEventListener("mouseleave", () => {
+        hovered = false;
+        dragging = false;
+        stage.classList.remove("dragging");
+      });
+
+      stage.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusSlot((activeSlot - 1 + count) % count);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusSlot((activeSlot + 1) % count);
+        }
+      });
+
+      stage.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".wheel-hud")) return;
+        dragging = true;
+        dragMoved = false;
+        dragStartX = e.clientX;
+        dragStartAngle = angle;
+        targetAngle = null;
+        velocity = 0;
+        stage.classList.add("dragging");
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - dragStartX;
+        if (Math.abs(dx) > 6) dragMoved = true;
+        const prev = angle;
+        angle = dragStartAngle + dx * 0.0045;
+        velocity = (angle - prev) * 42;
+        if (reducedMotion) render(angle);
+      });
+
+      window.addEventListener("pointerup", () => {
+        dragging = false;
+        stage.classList.remove("dragging");
+      });
+
+      const ro = new ResizeObserver(updateScale);
+      ro.observe(stage);
+      updateScale();
+
+      if (!reducedMotion) {
+        let prevTs = performance.now();
+        function tick(now) {
+          requestAnimationFrame(tick);
+          const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
+          prevTs = now;
+
+          if (!dragging) {
+            if (targetAngle !== null) {
+              const diff = targetAngle - angle;
+              angle += diff * (1 - Math.exp(-dt * 9.5));
+              if (Math.abs(diff) < 0.0012) {
+                angle = targetAngle;
+                targetAngle = null;
+              }
+            } else if (Math.abs(velocity) > 0.002) {
+              angle += velocity * dt;
+              velocity *= Math.exp(-dt * 4.5);
+            } else {
+              velocity = 0;
+              if (!hovered) {
+                angle -= autoRadPerSec * dt;
+              }
+            }
+          }
+          render(angle);
+        }
+        requestAnimationFrame(tick);
+      }
+    })();
+  </script>
+</body>
+</html>
